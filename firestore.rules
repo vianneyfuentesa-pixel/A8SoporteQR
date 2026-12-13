@@ -1,0 +1,45 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function rol() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.rol;
+    }
+    function esCoord() { return signedIn() && rol() == 'coordinador'; }
+
+    function valida(d) {
+      return d.keys().hasAll(['equipoId','tecnicoId','tipo','descripcion','estatus','fecha'])
+        && d.tipo in ['Hardware','Software','Red','Impresión','Otro']
+        && d.estatus in ['Abierta','En proceso','Resuelta']
+        && d.descripcion is string && d.descripcion.size() >= 5 && d.descripcion.size() <= 500
+        && (!('acciones' in d) || (d.acciones is string && d.acciones.size() <= 500));
+    }
+
+    match /users/{uid} {
+      allow read: if signedIn() && request.auth.uid == uid;
+      allow write: if false;
+    }
+
+    match /equipos/{id} {
+      allow read: if signedIn();
+      allow write: if esCoord();
+    }
+
+    match /incidencias/{id} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.tecnicoId == request.auth.uid
+        && valida(request.resource.data);
+      allow update: if signedIn()
+        && (resource.data.tecnicoId == request.auth.uid || esCoord())
+        && request.resource.data.tecnicoId == resource.data.tecnicoId
+        && request.resource.data.equipoId == resource.data.equipoId
+        && valida(request.resource.data);
+      allow delete: if signedIn()
+        && ((resource.data.tecnicoId == request.auth.uid && resource.data.estatus == 'Abierta') || esCoord());
+    }
+
+    match /{document=**} { allow read, write: if false; }
+  }
+}
